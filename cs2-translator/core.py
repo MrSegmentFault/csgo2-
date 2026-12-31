@@ -274,6 +274,8 @@ class Session:
                     continue
             try:
                 text, lang = model.recognize(raw, None if is_out else self.cfg["source_lang"] or None)
+                if not text and is_out and turn == self.turn:
+                    self.emit("status", "没有听清 · 请按 F8 再说一次")
                 if not text or self.stop_event.is_set():
                     continue
                 if not is_out and lang in LANGS and lang != "zh":
@@ -367,3 +369,4 @@ class Session:
                     self.emit("chat", ("OCR", line, result))
             except Exception as exc:
                 self.emit("error", f"聊天翻译失败: {exc}")
+

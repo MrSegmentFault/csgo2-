@@ -137,20 +137,31 @@ def game_window():
     api.GetWindowTextW(ctypes.c_void_p(hwnd), title, len(title))
     if title.value.strip() != 'Counter-Strike 2':
         return None
-    if any(api.GetAsyncKeyState(k) & 0x8000 for k in (16, 17, 18, 91, 92)):
-        return None
     return hwnd
 
 
-def chat_keys(paste=False):
-    """Send U or Ctrl+V only. Never submit a message."""
+def chat_input(hwnd):
+    """Poll only chat controls. CS2 draws its own widgets, so use client coordinates."""
+    from ctypes import wintypes
+    api = ctypes.windll.user32
+    keys = {k for k in (85, 89, 1, 13, 27, 16, 17, 18, 91, 92)
+            if api.GetAsyncKeyState(k) & 0x8000}
+    rect, pt = wintypes.RECT(), wintypes.POINT()
+    win = ctypes.c_void_p(hwnd)
+    inside = (api.GetCursorPos(ctypes.byref(pt))
+              and api.ScreenToClient(win, ctypes.byref(pt))
+              and api.GetClientRect(win, ctypes.byref(rect))
+              and 0 <= pt.x < rect.right * .55
+              and rect.bottom * .50 <= pt.y < rect.bottom)
+    return keys, bool(inside)
+
+
+def paste_chat():
+    """Only Ctrl+V. Never open chat or submit a message."""
     send = ctypes.windll.user32.keybd_event
-    if paste:
-        send(17, 0, 0, 0)
+    send(17, 0, 0, 0)
     try:
-        key = 86 if paste else 85
-        send(key, 0, 0, 0)
-        send(key, 0, 2, 0)
+        send(86, 0, 0, 0)
+        send(86, 0, 2, 0)
     finally:
-        if paste:
-            send(17, 0, 2, 0)
+        send(17, 0, 2, 0)
