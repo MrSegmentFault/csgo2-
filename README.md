@@ -1,0 +1,40 @@
+# CS2 实时翻译助手 · 桌面测试版
+
+Windows x64 已在本地测试启动。macOS 和 Linux 仅有适配源码及原生构建流程，需在对应主机验证。不同操作系统使用不同安装包。本项目不提供移动端或游戏客户端。
+
+## Windows 快速开始
+
+下载 [CS2Translator-Setup.exe](https://github.com/MrSegmentFault/csgo2-/releases/download/v0.1.0-beta.2/CS2Translator-Setup.exe)，双击后只显示一个状态窗。首次解压可能需要十几秒。已包含 Python 和依赖，自动从 Hugging Face 和 Argos 下载约 290 MB 的识别和中英翻译模型，缓存在 %LOCALAPPDATA%\CS2Translator\models。其他语言按需下载。若网络中断请联网重启。软件未签名。
+
+- 显示「运行中」即可使用，无需配置密钥。自动选择系统默认播放设备、优先使用默认实体麦克风。系统回环会听到同一设备上的其他应用。语音和翻译在本机处理，关闭小窗即可停止。
+- 队友语音自动转中文。在 CS2 前台、聊天框关闭时按住 F8 说话，松开后跟随最近识别到的受支持外语回复，默认英语。支持中英俄日韩法，非英语之间经英语中转。短句、游戏音效和专有名词可能影响准确度。
+- 自动填入使用默认 U 键打开队伍聊天并粘贴，会覆盖剪贴板。请核对后按回车发送或 Esc 取消。切出游戏会取消填入。建议无边框窗口。未实测真实对局及反作弊兼容性。
+- 默认走文字回复，不需要虚拟声卡。需要 OCR 或译音时，以 --settings 参数启动高级模式。以下手动配置说明适用于高级模式及其他平台。快速模式固定使用 base，按显存选择 CUDA 或 CPU，失败时尝试备用模型。
+
+## 高级模式硬件选择
+
+识别设备和模型默认 auto。每次启动语音会话查询 NVIDIA GPU 0 的空闲显存，按预留 3072 MiB 的预算选择模型。该预算只是估算，不锁定显存。低于 4096 MiB 或未检测到 NVIDIA 时使用 CPU base。加载或推理异常时依次尝试更小的模型及 CPU。AMD、Intel 和 Apple Silicon 使用 CPU，不包含 DirectML、OpenVINO 或 Metal 后端。可手动选择 cuda 或 cpu。
+
+## macOS 和 Linux
+
+在 cs2-translator 下用含 Tk 的 Python 3.12 运行 bash build_native.sh。GitHub Actions 的 Native macOS and Linux 工作流构建 macOS 应用压缩包和 Linux x64 目录压缩包。macOS 仅本地签名，未公证。
+
+- macOS 用虚拟音频设备（如 BlackHole）将游戏声音回送给助手，选择对应输入。按需授权麦克风、屏幕录制及输入监控。系统语音使用 say。这里只适配翻译助手，可用于串流音频。
+- Linux 推荐 X11，安装 PortAudio、Tk、eSpeak NG、Tesseract 和所需语言包。用 PulseAudio 或 PipeWire 将游戏输出的监听源映射到 PortAudio 输入，手动选择该输入。Wayland 下全局热键、置顶及截图可能受限，窗口按钮可以控制录音和播放。
+- 回送和译音输出使用独立路由，避免回声。助手只向所选设备播放译音，游戏语音键需自行按住。非 Windows 下字幕可能阻挡鼠标。高级模式需要翻译 API。
+
+## Windows 高级模式
+
+使用 CS2Translator-Setup.exe --settings 打开。
+
+1. CS2 使用无边框窗口。在助手中选择游戏声音所在的播放设备，点击预览字幕。系统回环也会收录其他应用的声音，建议关闭无关播放。
+2. 翻译服务页填写可信的 OpenAI 兼容接口、模型和密钥，识别文本会发给该服务并可能计费。密钥仅在当前会话使用。GPU 需安装适配 CTranslate2 的 CUDA、cuBLAS 和 cuDNN，遇到加载错误改用 CPU。
+3. 队友语音可自动识别或指定中、英、俄、韩、日、法语。短句可能误判，枪声可能干扰分段。
+4. 发言时勾选中文转队友，选实体麦克风和 CABLE Input，CS2 选 CABLE Output 并把游戏语音键改为 F9。需自行安装虚拟声卡。按住 F8 说中文，松开后等待译音就绪，再按住 F9 到播完。快捷键全局有效。Windows 合成需相应 SAPI 语音，API 合成会把译文交给所选服务。
+5. 聊天 OCR 需另装 Tesseract 和语言包。在聊天识别页设置屏幕像素范围，按需选 eng+rus+kor+jpn+fra+chi_sim。只框聊天区域，避免其他窗口或字幕被识别。截图临时保存在本机，识别文本会发给翻译服务。切出游戏前先停止。
+6. 程序不注入游戏。尚未验证真实对局、反作弊兼容性和各语言准确率。
+
+## 构建
+
+进入 cs2-translator，用独立干净的 Windows x64 Python 3.12 环境先运行 python -m pip install -r requirements.txt，再运行 python bundle.py。打包包含该解释器的 site-packages，请勿使用日常环境。使用干净的标准 Python 发行版，构建前检查运行时目录。使用 build.ps1 构建包含 Python 第三方依赖的 PyInstaller 版。运行 python -m unittest discover -s tests 进行离线测试。发布 GitHub Release 后，Actions 将尝试为同一个版本追加三平台构建和校验文件。两种版本都需要外部驱动、模型和 OCR 组件。
+

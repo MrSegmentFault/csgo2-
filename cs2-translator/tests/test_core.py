@@ -1,0 +1,90 @@
+"""Offline regression tests. No game, keys, network, or GPU required."""
+import json
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import core
+
+
+class AudioTests(unittest.TestCase):
+    def test_segment_silence_and_reset(self):
+        seg = core.Segmenter(rate=100, silence_seconds=.5)
+        self.assertIsNone(seg.push(np.zeros(100)))
+        self.assertIsNone(seg.push(np.ones(50)))
+        self.assertIsNone(seg.push(np.zeros(25)))
+        audio = seg.push(np.zeros(25))
+        np.testing.assert_array_equal(audio, np.r_[np.ones(50), np.zeros(50)])
+        self.assertIsNone(seg.flush())
+
+    def test_segment_max_and_short(self):
+        seg = core.Segmenter(rate=100, max_seconds=1)
+        seg.push(np.ones(5))
+        self.assertIsNone(seg.flush())
+        self.assertEqual(len(seg.push(np.ones(100))), 100)
+
+    def test_resample_48k(self):
+        audio = core.resample(np.ones(4800), 48000, 16000)
+        self.assertEqual(audio.dtype, np.float32)
+        self.assertEqual(len(audio), 1600)
+        np.testing.assert_allclose(audio, 1)
+
+    def test_read_stereo_wav(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "voice.wav"
+            with wave.open(str(path), "wb") as out:
+                out.setparams((2, 2, 24000, 0, "NONE", ""))
+                out.writeframes(np.array([16384, 16384, 100, -100], dtype="<i2").tobytes())
+            audio, rate = core.read_wav(path)
+            self.assertEqual(rate, 24000)
+            np.testing.assert_allclose(audio, [.5, 0])
+
+
+class TranslationTests(unittest.TestCase):
+    def setUp(self):
+        self.client = core.Translator(dict(api_base="https://example.invalid/v1/",
+                                           api_model="test", api_key="fake-test-key"))
+
+    def test_ocr_dedup(self):
+        chat = core.ChatDeduper()
+        self.assertEqual(chat.new_lines("Go   A\nGo A\nB 쪽으로"), ["Go A", "B 쪽으로"])
+        self.assertEqual(chat.new_lines("GO A\nB 쪽으로\nミッド"), ["ミッド"])
+        self.assertEqual(chat.new_lines(""), [])
+        self.assertEqual(chat.new_lines("Go A"), ["Go A"])
+
+    @patch("core.urllib.request.urlopen")
+    def test_language_requests(self, urlopen):
+        urlopen.return_value.__enter__.return_value.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": " translated "}}]}).encode()
+        for code in ("zh", "en", "ru", "fr", "ja", "ko"):
+            with self.subTest(language=code):
+                self.assertEqual(self.client.translate("守住 A", code), "translated")
+                req = urlopen.call_args.args[0]
+                self.assertEqual(req.full_url, "https://example.invalid/v1/chat/completions")
+                body = json.loads(req.data)
+                self.assertIn(core.LANGS[code], body["messages"][0]["content"])
+                self.assertEqual(body["messages"][1]["content"], "守住 A")
+                self.assertTrue(core.LOCALES[code].startswith(code + "-"))
+
+    @patch("core.urllib.request.urlopen")
+    def test_http_error(self, urlopen):
+        urlopen.side_effect = HTTPError("url", 401, "unauthorized", {}, None)
+        with self.assertRaisesRegex(RuntimeError, "401") as error:
+            self.client.translate("hi", "fr")
+        self.assertNotIn("fake-test-key", str(error.exception))
+
+    def test_empty_translation(self):
+        with patch.object(self.client, "request", return_value=b'{"choices":[{"message":{"content":" "}}]}'):
+            with self.assertRaises(RuntimeError):
+                self.client.translate("hi", "ru")
+
+
+if __name__ == "__main__":
+    unittest.main()
