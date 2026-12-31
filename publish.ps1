@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $repo = 'MrSegmentFault/csgo2-'
-$tag = 'v0.1.0-beta.3'
+$tag = 'v0.1.0'
 $assets = Join-Path $PSScriptRoot "release/$tag"
 function Invoke-Checked([string]$exe, [string[]]$paramsList) {
     & $exe @paramsList
@@ -46,8 +46,6 @@ try {
     }
     $rev = git rev-parse HEAD
     if ($LASTEXITCODE) { throw 'Missing release commit' }
-    Invoke-Checked gh @('release','create',$tag,'--repo',$repo,'--target',$rev,'--prerelease','--title',"CS2 Translator $tag",'--notes-file',(Join-Path $assets 'RELEASE.md'),$zip,$sum,(Join-Path $assets 'CS2Translator-Setup.exe'),(Join-Path $assets 'README.md'),(Join-Path $assets 'RELEASE.md'))
+    Invoke-Checked gh @('release','create',$tag,'--repo',$repo,'--target',$rev,'--title',"CS2 Translator $tag",'--notes-file',(Join-Path $assets 'RELEASE.md'),$zip,$sum,(Join-Path $assets 'CS2Translator-Setup.exe'),(Join-Path $assets 'README.md'),(Join-Path $assets 'RELEASE.md'))
     Invoke-Checked gh @('release','view',$tag,'--repo',$repo,'--json','url,assets')
 } finally { Pop-Location }
-
-

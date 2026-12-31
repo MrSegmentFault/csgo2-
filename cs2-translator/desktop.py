@@ -1,9 +1,27 @@
 """Native audio capture, push-to-talk and local speech synthesis."""
 import ctypes
+from contextlib import contextmanager
 import os
 import subprocess
 import sys
 import threading
+
+
+@contextmanager
+def audio_thread():
+    """COM initialization is per thread, including PortAudio WASAPI callers."""
+    if sys.platform != "win32":
+        yield
+        return
+    ole = ctypes.windll.ole32
+    result = ole.CoInitializeEx(None, 0)
+    if result not in (0, 1, -2147417850):  # RPC_E_CHANGED_MODE already has an apartment
+        raise OSError(f"COM 0x{result & 0xffffffff:08x}")
+    try:
+        yield
+    finally:
+        if result in (0, 1):
+            ole.CoUninitialize()
 
 
 class Keys:

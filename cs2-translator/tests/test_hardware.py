@@ -46,3 +46,26 @@ class HardwareTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ClipTests(unittest.TestCase):
+    def test_encoder_reuses_only_identical_features(self):
+        import numpy as np
+        class Encoder:
+            def encode(self, features):
+                return object()
+        class Model(hardware.ClipEncoder, Encoder):
+            pass
+        m = Model()
+        a = np.ones((80, 10))
+        first = m.encode(a)
+        self.assertIs(first, m.encode(a.copy()))
+        a[1, 0] = 0
+        self.assertIsNot(first, m.encode(a))
+
+    def test_no_speech_skips_inference(self):
+        import numpy as np
+        engine = object.__new__(hardware.Whisper)
+        engine.local = True
+        engine.model = Mock()
+        self.assertEqual(engine.recognize(np.zeros(16000)), ("", ""))
+        engine.model.transcribe.assert_not_called()

@@ -271,6 +271,14 @@ class App:
 def main():
     if os.name == "nt":
         ctypes.windll.user32.SetProcessDPIAware()
+        if "--settings" not in sys.argv:
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CreateMutexW.restype = ctypes.c_void_p
+            # The OS releases the handle when this process exits.
+            handle = kernel.CreateMutexW(None, False, r"Local\CS2Translator.Quick")
+            if handle and ctypes.get_last_error() == 183:
+                return
+            kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL
     root = tk.Tk()
     if WINDOWS and "--settings" not in sys.argv:
         from quick import Quick

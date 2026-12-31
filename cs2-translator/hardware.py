@@ -32,6 +32,8 @@ def plan(device, model, free):
             gpu = [model] + smaller if device == "cuda" or model in fits else smaller
         for name in gpu:
             yield "cuda", name
+    if device == "auto" and model == "small":
+        yield "cpu", "small"
     if device == "cpu" and model != "auto":
         yield "cpu", model
     else:
@@ -40,11 +42,37 @@ def plan(device, model, free):
         yield "cpu", "tiny"
 
 
+class ClipEncoder:
+    """Single worker. Reuse matching language-ID features only within one utterance."""
+    clip_cache = None
+
+    def detect_language(self, *args, **kwargs):
+        features = kwargs.get("features")
+        if features is not None and features.shape[-1] > 1:
+            # Match faster-whisper's decoder window (excludes the terminal frame).
+            kwargs["features"] = features[..., :-1]
+        return super().detect_language(*args, **kwargs)
+
+    def encode(self, features):
+        import numpy as np
+        if self.clip_cache is not None:
+            previous, output = self.clip_cache
+            if np.array_equal(previous, features):
+                return output
+        output = super().encode(features)
+        self.clip_cache = (features.copy(), output)
+        return output
+
+
 class Whisper:
     def __init__(self, cfg, emit):
         from faster_whisper import WhisperModel
         self.factory = WhisperModel
         self.local = cfg.get("local", False)
+        if self.local:
+            class LocalModel(ClipEncoder, WhisperModel):
+                pass
+            self.factory = LocalModel
         self.emit = emit
         self.model = None
         device = cfg.get("device", "auto")
@@ -65,7 +93,7 @@ class Whisper:
                 if self.local:
                     from offline import speech_path
                     path = speech_path(name, self.emit)
-                self.model = self.factory(path, device=device,
+                self.model = self.factory(path, device=device, cpu_threads=3 if self.local else 0,
                                           compute_type="float16" if device == "cuda" else "int8")
                 return
             except (RuntimeError, OSError, ValueError) as exc:
@@ -75,21 +103,36 @@ class Whisper:
 
     def _infer(self, samples, language):
         segments, info = self.model.transcribe(
-            samples, language=language, beam_size=1, vad_filter=True,
-            condition_on_previous_text=False,
-            initial_prompt="Counter-Strike 2 communications. A site, B site, mid, CT, smoke, flash.")
+            samples, language=language, beam_size=3, temperature=0,
+            vad_filter=not self.local, condition_on_previous_text=False)
+        score = getattr(info, "language_probability", 1.0)
+        self.confident = score >= .60
+        self.uncertain = not language and not self.confident
+        if self.uncertain:
+            return "", info.language
         text = " ".join(s.text for s in segments)
         return " ".join(text.split()), info.language
 
     def recognize(self, samples, language=None):
         import numpy as np
         samples = np.ascontiguousarray(samples, dtype=np.float32)
+        if self.local:
+            from faster_whisper.vad import get_speech_timestamps
+            spans = get_speech_timestamps(samples)
+            if not spans:
+                self.uncertain = self.confident = False
+                return "", ""
+            samples = np.concatenate([samples[part["start"]:part["end"]] for part in spans])
         while self.model is not None:
             try:
                 return self._infer(samples, language)
             except (RuntimeError, OSError) as exc:
                 reason = str(exc)
                 self.emit("status", f"{self.device} / {self.model_name} 识别失败，切换模型：{reason}")
+            finally:
+                if self.local:
+                    self.model.clip_cache = None
             # Drop exception traceback and failed generator before releasing GPU weights.
             self._load(reason)
         raise RuntimeError("识别模型不可用，请重新启动翻译")
+

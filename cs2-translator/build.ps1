@@ -12,7 +12,7 @@ try {
     & $py -m unittest discover -s tests
     if ($LASTEXITCODE) { throw "Tests failed" }
     & $py -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --name CS2Translator `
-        --collect-all faster_whisper --collect-all ctranslate2 --collect-all soundcard `
+        --collect-data opencc --collect-all faster_whisper --collect-all ctranslate2 --collect-all soundcard `
         --collect-all onnxruntime --collect-all _sounddevice_data --collect-all av `
         --copy-metadata faster-whisper --copy-metadata huggingface-hub `
         --hidden-import mss.windows --hidden-import _cffi_backend starter.py

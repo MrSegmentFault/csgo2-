@@ -18,10 +18,14 @@ elif "--smoke" in sys.argv:
     from quick import Quick
     root = tk.Tk()
     ui = Quick(root)
+    import time
+    deadline = time.monotonic() + 45
     def check():
-        if ui.session and ui.session.ready.is_set():
+        if (ui.session and ui.session.ready.is_set()
+                and (not ui.session.cfg["listen"] or ui.session.loopback_ready.is_set())
+                and all(t.is_alive() for t in ui.session.threads)):
             ui.close()
-        elif "失败" in ui.status.get() or "不可用" in ui.status.get():
+        elif time.monotonic() > deadline or "失败" in ui.status.get() or "不可用" in ui.status.get():
             ui.close()
             sys.exit(1)
         else:

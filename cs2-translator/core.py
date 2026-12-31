@@ -1,7 +1,9 @@
 """Windows audio/translation backend. No game process access."""
 import base64
+from collections import deque
+from functools import lru_cache
 import sys
-from desktop import Keys, device_catalog, capture, local_speech
+from desktop import audio_thread, Keys, device_catalog, capture, local_speech
 from hardware import Whisper
 import json
 import os
@@ -16,11 +18,21 @@ import urllib.error
 import wave
 from pathlib import Path
 
-LANGS = {"zh": "Chinese", "en": "English", "ru": "Russian", "ko": "Korean",
+LANGS = {"zh": "Simplified Chinese", "en": "English", "ru": "Russian", "ko": "Korean",
          "ja": "Japanese", "fr": "French"}
 LOCALES = {"en": "en-US", "ru": "ru-RU", "ko": "ko-KR", "ja": "ja-JP",
            "fr": "fr-FR", "zh": "zh-CN"}
 RATE = 16000
+
+
+@lru_cache(maxsize=1)
+def _simplifier():
+    from opencc import OpenCC
+    return OpenCC("t2s")
+
+
+def simplified(text, language):
+    return _simplifier().convert(text) if language == "zh" else text
 
 
 def clean_text(text):
@@ -160,14 +172,50 @@ class ChatDeduper:
         return fresh
 
 
+class AudioCache:
+    """Only pending audio lives here. The consumer owns a clip once taken."""
+    def __init__(self, capacity=1):
+        self.condition = threading.Condition()
+        self.team = deque(maxlen=capacity)
+        self.mic = None
+        self.closed = False
+
+    def put(self, audio, turn=None, target=None):
+        with self.condition:
+            if self.closed:
+                return
+            if turn is None:
+                self.team.append(audio)
+            else:
+                self.mic = (turn, target, audio)
+            self.condition.notify()
+
+    def take(self):
+        with self.condition:
+            self.condition.wait_for(lambda: self.closed or self.mic is not None or self.team)
+            if self.closed:
+                return None, None, None
+            if self.mic is not None:
+                result, self.mic = self.mic, None
+                return result
+            return None, None, self.team.popleft()
+
+    def close(self):
+        with self.condition:
+            self.closed = True
+            self.team.clear()
+            self.mic = None
+            self.condition.notify_all()
+
+
 class Session:
     def __init__(self, cfg, emit):
         self.cfg, self.emit = cfg, emit
         self.stop_event = threading.Event()
-        self.incoming = queue.Queue(maxsize=5)
-        self.outgoing = queue.Queue(maxsize=2)
+        self.clips = AudioCache(1 if cfg.get("local") else 5)
         self.chat = queue.Queue(maxsize=4)
         self.ready = threading.Event()
+        self.loopback_ready = threading.Event()
         self.audio_lock = threading.Lock()
         self.pending_audio = None
         self.translator = Translator(cfg)
@@ -180,7 +228,8 @@ class Session:
     def spawn(self, label, target):
         def run():
             try:
-                target()
+                with audio_thread():
+                    target()
             except Exception as exc:
                 if not self.stop_event.is_set():
                     self.emit("error", f"{label}: {exc}")
@@ -203,6 +252,7 @@ class Session:
 
     def stop(self):
         self.stop_event.set()
+        self.clips.close()
         self.keys.stop()
 
     def offer(self, q, value):
@@ -215,11 +265,13 @@ class Session:
         import numpy as np
         segmenter = Segmenter(float(self.cfg["threshold"]))
         for data, rate in capture(self.cfg["speaker"], self.stop_event):
+            self.loopback_ready.set()
             frame = np.asarray(data, dtype=np.float32)
             mono = frame.mean(axis=1) if frame.ndim == 2 else frame
             utterance = segmenter.push(resample(mono, rate, RATE))
             if utterance is not None and self.ready.is_set():
-                self.offer(self.incoming, utterance)
+                self.clips.put(utterance)
+                del utterance
 
     def microphone(self):
         import numpy as np
@@ -232,23 +284,41 @@ class Session:
             if down and not was_down and self.ready.is_set():
                 with self.audio_lock:
                     self.pending_audio = None
+                reply_at_press = self.reply_target()
                 self.turn += 1
                 self.emit("reset_draft", "")
                 frames = []
                 self.emit("status", "F8 正在录音，自动识别语言")
                 def callback(indata, _frames, _time, _status):
                     frames.append(indata.copy())
-                with sd.InputStream(device=index, channels=1, samplerate=rate, dtype="float32",
-                                    callback=callback):
-                    deadline = time.monotonic() + 12
-                    while self.keys.down(0x77) and time.monotonic() < deadline and not self.stop_event.wait(.025):
-                        pass
+                try:
+                    with sd.InputStream(device=index, channels=1, samplerate=rate, dtype="float32",
+                                        callback=callback):
+                        deadline = time.monotonic() + 12
+                        while self.keys.down(0x77) and time.monotonic() < deadline and not self.stop_event.wait(.025):
+                            pass
+                except (sd.PortAudioError, OSError) as exc:
+                    self.emit("error", f"麦克风启动失败，请松开再按 F8 · {exc}")
+                    frames.clear()
+                    was_down = True
+                    continue
                 if frames and not self.stop_event.is_set():
                     audio = np.concatenate(frames).reshape(-1)
+                    frames.clear()
                     if len(audio) >= rate * .25:
-                        self.offer(self.outgoing, (self.turn, resample(audio, rate, RATE)))
+                        self.clips.put(resample(audio, rate, RATE), self.turn, reply_at_press)
                         self.emit("status", "正在识别并翻译")
+                    del audio
             was_down = down
+
+    def remember_language(self, lang, confident):
+        if confident and lang in LANGS and lang != "zh":
+            self.reply_lang = lang
+
+    def reply_target(self, spoken="zh", at_press=None):
+        if self.cfg.get("local") and spoken != "zh":
+            return "zh"
+        return self.cfg["target_lang"] or at_press or self.reply_lang
 
     def recognize_worker(self):
         if not (self.cfg["listen"] or self.record):
@@ -263,24 +333,28 @@ class Session:
         self.ready.set()
         self.emit("status", "语音模型就绪")
         while not self.stop_event.is_set():
+            turn, reply_at_press, raw = self.clips.take()
+            if raw is None:
+                return
+            is_out = turn is not None
             try:
-                turn, raw = self.outgoing.get_nowait()
-                is_out = True
-            except queue.Empty:
                 try:
-                    raw = self.incoming.get(timeout=.15)
-                    is_out = False
-                except queue.Empty:
-                    continue
-            try:
-                text, lang = model.recognize(raw, None if is_out else self.cfg["source_lang"] or None)
+                    if is_out and turn != self.turn:
+                        continue
+                    source = None if is_out else self.cfg["source_lang"] or None
+                    text, lang = model.recognize(raw, source)
+                finally:
+                    del raw
                 if not text and is_out and turn == self.turn:
                     self.emit("status", "没有听清 · 请按 F8 再说一次")
+                elif not text and not is_out and model.uncertain:
+                    self.emit("status", "队友语种不确定 · 等待下一句")
                 if not text or self.stop_event.is_set():
                     continue
-                if not is_out and lang in LANGS and lang != "zh":
-                    self.reply_lang = lang
-                target = (self.cfg["target_lang"] or self.reply_lang) if is_out else "zh"
+                text = simplified(text, lang)
+                if not is_out:
+                    self.remember_language(lang, not local or model.confident)
+                target = self.reply_target(lang, reply_at_press) if is_out else "zh"
                 if local:
                     if lang not in LANGS:
                         self.emit("status", f"暂不支持 {lang}，请再说一次")
@@ -290,8 +364,11 @@ class Session:
                     translated = text if lang == target else self.translator.translate(text, target)
                 if self.stop_event.is_set() or (is_out and turn != self.turn):
                     continue
-                if local and is_out:
-                    self.emit("draft", (turn, lang, text, translated))
+                translated = simplified(translated, target)
+                if local and is_out and lang != "zh":
+                    self.emit("preview", (turn, lang, text, translated))
+                elif local and is_out:
+                    self.emit("draft", (turn, target, text, translated))
                 else:
                     self.emit("outgoing" if is_out else "incoming", (lang, text, translated))
                 if is_out and self.cfg["speak"]:
@@ -366,7 +443,7 @@ class Session:
             try:
                 result = self.translator.translate(line, "zh")
                 if not self.stop_event.is_set():
-                    self.emit("chat", ("OCR", line, result))
+                    self.emit("chat", ("OCR", line, simplified(result, "zh")))
             except Exception as exc:
                 self.emit("error", f"聊天翻译失败: {exc}")
 

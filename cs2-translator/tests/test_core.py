@@ -52,6 +52,12 @@ class TranslationTests(unittest.TestCase):
         self.client = core.Translator(dict(api_base="https://example.invalid/v1/",
                                            api_model="test", api_key="fake-test-key"))
 
+    def test_simplified_chinese(self):
+        self.assertEqual(core.simplified("B點有兩個敵人，快轉點！", "zh"), "B点有两个敌人，快转点！")
+
+    def test_preserve_japanese(self):
+        self.assertEqual(core.simplified("敵が二人", "ja"), "敵が二人")
+
     def test_ocr_dedup(self):
         chat = core.ChatDeduper()
         self.assertEqual(chat.new_lines("Go   A\nGo A\nB 쪽으로"), ["Go A", "B 쪽으로"])
@@ -88,3 +94,48 @@ class TranslationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OfflineGreetingTests(unittest.TestCase):
+    def test_direct_greetings(self):
+        from offline import LocalTranslator
+        tr = LocalTranslator(None)
+        for code, phrase, expected in [
+            ("ja", "おはようございます。", "早上好"), ("ja", "おはよう ございます！", "早上好"),
+            ("ja", "こんにちは。", "你好"), ("fr", "Bonjour.", "你好"),
+            ("ru", "Доброе утро!", "早上好"), ("en", "Good morning.", "早上好"),
+            ("ja", "おはようございます。ありがとう。", "早上好。谢谢")]:
+            self.assertEqual(tr.translate(phrase, code, "zh"), expected)
+
+    def test_no_partial_match(self):
+        from offline import greeting
+        self.assertIsNone(greeting("おはようございますと言った", "ja"))
+        self.assertIsNone(greeting("Bonjour tout le monde.", "fr"))
+
+
+class AudioCacheTests(unittest.TestCase):
+    def test_latest_team_and_mic_priority(self):
+        cache = core.AudioCache()
+        cache.put("stale")
+        cache.put("team")
+        cache.put("mine", 2, "fr")
+        self.assertEqual(cache.take(), (2, "fr", "mine"))
+        self.assertEqual(cache.take(), (None, None, "team"))
+
+    def test_releases_samples(self):
+        import weakref
+        cache = core.AudioCache()
+        clip = np.ones(16000)
+        ref = weakref.ref(clip)
+        cache.put(clip)
+        del clip
+        self.assertIsNotNone(ref())
+        cache.take()
+        self.assertIsNone(ref())
+        cache.put("team")
+        cache.put("voice", 1, "ja")
+        cache.close()
+        cache.put("late")
+        self.assertIsNone(cache.mic)
+        self.assertFalse(cache.team)
+        self.assertEqual(cache.take(), (None, None, None))

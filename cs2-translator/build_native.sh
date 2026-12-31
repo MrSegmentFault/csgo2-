@@ -14,7 +14,7 @@ py=.venv/bin/python
 "$py" -c 'import tkinter, sounddevice, faster_whisper, mss, PIL, core, numpy'
 "$py" -m unittest discover -s tests
 "$py" -m PyInstaller --clean --noconfirm --windowed --onedir --noupx \
-  --name CS2Translator --collect-all faster_whisper --collect-all ctranslate2 \
+  --name CS2Translator --collect-data opencc --collect-all faster_whisper --collect-all ctranslate2 \
   --collect-all onnxruntime --collect-all av --copy-metadata faster-whisper \
   --copy-metadata huggingface-hub --hidden-import _cffi_backend \
   --hidden-import "pynput.keyboard._$backend" --hidden-import "pynput.mouse._$backend" \

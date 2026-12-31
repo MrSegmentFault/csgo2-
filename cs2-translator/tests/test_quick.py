@@ -79,3 +79,26 @@ class AutoTests(unittest.TestCase):
         self.ui.pending = (1, "old", time.monotonic()-1)
         self.ui.watch()
         self.assertIsNone(self.ui.pending)
+
+    def test_automatic_direction(self):
+        from core import Session
+        s = Session(dict(local=True, target_lang="", speak=False), Mock())
+        self.assertEqual(s.reply_target(), "en")
+        for code in ("ru", "ja", "ko", "en", "fr"):
+            s.remember_language(code, True)
+            self.assertEqual(s.reply_target(code), "zh")
+            s.remember_language("zh", True)
+            s.remember_language("ja", False)
+            self.assertEqual(s.reply_target("zh"), code)
+        at_press = s.reply_target()
+        s.remember_language("ja", True)
+        self.assertEqual(s.reply_target("zh", at_press), "fr")
+        self.assertEqual(s.reply_target(), "ja")
+
+    def test_preview_stays_visible_and_never_pastes(self):
+        self.ui.events.put(("preview", (1, "ru", "Привет", "你好")))
+        self.ui.events.put(("incoming", ("en", "go A", "去A")))
+        self.ui.poll()
+        self.ui.line.set.assert_called_once_with("你好")
+        self.assertIsNone(self.ui.pending)
+        self.ui.root.clipboard_clear.assert_not_called()
