@@ -4,7 +4,7 @@ Windows x64 已在本地测试启动。macOS 和 Linux 仅有适配源码及原�
 
 ## Windows 快速开始
 
-下载 [CS2Translator-Setup.exe](https://github.com/MrSegmentFault/csgo2-/releases/download/v0.1.0/CS2Translator-Setup.exe)，双击后只显示一个状态窗。首次解压可能需要十几秒。已包含 Python 和依赖，自动从 Hugging Face 和 Argos 下载约 290 MB 的识别和中英翻译模型，缓存在 %LOCALAPPDATA%\CS2Translator\models。其他语言按需下载。若网络中断请联网重启。软件未签名。
+下载 [CS2Translator-Setup.exe](https://github.com/MrSegmentFault/csgo2-/releases/download/v0.1.1/CS2Translator-Setup.exe)，双击后只显示一个状态窗。首次解压可能需要十几秒。已包含 Python 和依赖，自动从 Hugging Face 和 Argos 下载约 290 MB 的识别和中英翻译模型，缓存在 %LOCALAPPDATA%\CS2Translator\models。其他语言按需下载。若网络中断请联网重启。软件未签名。
 
 - 单行半透明字幕可拖动，滚轮调透明度，点 × 退出，无需配置密钥。自动选择系统默认播放设备、优先使用默认实体麦克风。系统回环会听到同一设备上的其他应用。语音和翻译在本机处理，关闭小窗即可停止。
 - 队友语音自动转中文。在 CS2 前台、聊天框关闭时按住 F8 说话，松开后跟随最近识别到的受支持外语回复，默认英语。支持中英俄日韩法，非英语之间经英语中转。短句、游戏音效和专有名词可能影响准确度。

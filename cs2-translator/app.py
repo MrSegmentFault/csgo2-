@@ -278,6 +278,8 @@ def main():
             handle = kernel.CreateMutexW(None, False, r"Local\CS2Translator.Quick")
             if handle and ctypes.get_last_error() == 183:
                 return
+            kernel.GetCurrentProcess.restype = ctypes.c_void_p
+            kernel.SetPriorityClass.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
             kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL
     root = tk.Tk()
     if WINDOWS and "--settings" not in sys.argv:

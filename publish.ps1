@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $repo = 'MrSegmentFault/csgo2-'
-$tag = 'v0.1.0'
+$tag = 'v0.1.1'
 $assets = Join-Path $PSScriptRoot "release/$tag"
 function Invoke-Checked([string]$exe, [string[]]$paramsList) {
     & $exe @paramsList
