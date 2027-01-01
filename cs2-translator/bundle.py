@@ -12,7 +12,7 @@ with zipfile.ZipFile('dist/runtime.zip','w',zipfile.ZIP_DEFLATED,compresslevel=2
             p=Path(folder)/name
             if p.parent==root and name not in ('python.exe','pythonw.exe','python3.dll','python312.dll','vcruntime140.dll','vcruntime140_1.dll','LICENSE.txt'): continue
             if p.suffix not in ('.pyc','.pdb','.whl'): z.write(p,p.relative_to(root))
-    for p in ['app.py','quick.py','offline.py','core.py','hardware.py','desktop.py','starter.py','requirements.txt']: z.write(p)
+    for p in ['app.py','callouts.py','quick.py','offline.py','core.py','hardware.py','desktop.py','starter.py','requirements.txt']: z.write(p)
 subprocess.run([r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe','/nologo','/target:winexe','/platform:x64','/r:System.IO.Compression.FileSystem.dll','/r:System.IO.Compression.dll','/resource:dist/runtime.zip,runtime','/out:dist/CS2Translator-Setup.exe','Launcher.cs'],check=True)
 
 

@@ -353,14 +353,18 @@ class Session:
                     source = None if is_out else self.cfg["source_lang"] or None
                     engine = model
                     if fast is not None and not is_out and len(raw) <= int(2.4 * RATE):
-                        engine = fast
                         try:
+                            from callouts import callout
                             text, lang = fast.recognize(raw, source)
-                            if fast.uncertain or lang not in LANGS and text:
-                                engine = model
+                            known = text and callout(text, lang, "zh")
+                            if fast.uncertain or (text and lang not in LANGS):
+                                pass  # Let the larger model detect the language independently.
+                            elif text and not known and (fast.low_quality or lang == "ko"):
+                                source = lang
+                            else:
+                                engine = fast
                         except (RuntimeError, OSError, ValueError):
                             fast = None
-                            engine = model
                     if engine is model:
                         text, lang = model.recognize(raw, source)
                 finally:

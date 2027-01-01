@@ -69,3 +69,13 @@ class ClipTests(unittest.TestCase):
         engine.model = Mock()
         self.assertEqual(engine.recognize(np.zeros(16000)), ("", ""))
         engine.model.transcribe.assert_not_called()
+
+    def test_transcript_quality_separate_from_language(self):
+        engine = object.__new__(hardware.Whisper)
+        engine.local = True
+        engine.model = Mock()
+        engine.model.transcribe.return_value = ([SimpleNamespace(text="말", avg_logprob=-0.9)],
+                                                SimpleNamespace(language="ko", language_probability=.99))
+        self.assertEqual(engine._infer([], None), ("말", "ko"))
+        self.assertTrue(engine.confident)
+        self.assertTrue(engine.low_quality)

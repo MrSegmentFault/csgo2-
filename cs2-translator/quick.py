@@ -50,6 +50,8 @@ class Quick:
         self.line = tk.StringVar(value="按住 F8 说话  ·  拖动字幕移位，滚轮调透明度")
         self.mode = tk.StringVar(value="自动识别")
         self.drag = None
+        self.show_original = False
+        self.original = ""
         self.scroll_timer = None
         bg = "#091522"
         self.badge = tk.Label(root, textvariable=self.mode, bg=bg, fg="#70f4d8",
@@ -75,6 +77,7 @@ class Quick:
             widget.bind("<B1-Motion>", self.move)
             widget.bind("<ButtonRelease-1>", lambda event: setattr(self, "drag", None))
         root.bind("<MouseWheel>", self.adjust_opacity)
+        root.bind("<Button-3>", self.toggle_original)
         root.update_idletasks()
         if sys.platform == "win32":
             self.prevent_activation()
@@ -110,6 +113,10 @@ class Quick:
         self.opacity = min(100, max(35, self.opacity + (5 if event.delta > 0 else -5)))
         self.root.attributes("-alpha", self.opacity / 100)
 
+    def toggle_original(self, event=None):
+        self.show_original = not self.show_original
+        self.render()
+
     def render(self, *_):
         if self.scroll_timer:
             self.root.after_cancel(self.scroll_timer)
@@ -118,6 +125,8 @@ class Quick:
         important = status.startswith(("正在", "加载", "下载", "F8 ", "没有听清", "暂不支持",
                                        "仅收听", "队友语种", "无法", "已取消", "麦克风", "系统音频", "语音识别"))
         text = status if important or "失败" in status or "不可用" in status else self.line.get()
+        if self.show_original and self.original and text == self.line.get() and self.original != text:
+            text = f"{text}    ·    {self.original}"
         if self.progress:
             label, done, total = self.progress
             text = f"{label}   {done / 1048576:.1f} MB"
@@ -158,6 +167,7 @@ class Quick:
         self.events.put((kind, data))
 
     def show_team(self, data):
+        self.original = data[1]
         self.line.set(data[2][:150])
         self.status.set("我的译文已暂存 · 点聊天框粘贴" if self.pending else "队友 " + NAMES.get(data[0], data[0]) + " → 简体中文")
 
@@ -192,6 +202,7 @@ class Quick:
                     self.pending = self.window = None
                     self.preview_until = time.monotonic() + 1.5
                     self.status.set("我说的" + NAMES[lang] + " → 简体中文")
+                    self.original = raw
                     self.line.set(translated[:150])
             elif kind == "draft":
                 turn, target, raw, text = data
@@ -199,6 +210,7 @@ class Quick:
                     text = clean_text(text)
                     self.preview_until = time.monotonic() + 1.5
                     self.draft_language = NAMES[target]
+                    self.draft_original = self.original = raw
                     self.line.set(text[:120])
                     if self.window and self.window == game_window() and text:
                         self.pending = (turn, text, time.monotonic() + 45)
@@ -258,6 +270,7 @@ class Quick:
                 self.root.clipboard_append(text)
                 if game_window() == hwnd and self.root.clipboard_get() == text:
                     paste_chat()
+                    self.original = getattr(self, "draft_original", "")
                     self.line.set(text[:120])
                     self.status.set("我的译文 · 回车发送 / Esc 取消")
             except (tk.TclError, OSError):

@@ -117,11 +117,14 @@ class Whisper:
         segments, info = self.model.transcribe(
             samples, language=language, beam_size=3, temperature=0,
             vad_filter=not self.local, condition_on_previous_text=False)
+        self.low_quality = False
         score = getattr(info, "language_probability", 1.0)
         self.confident = score >= .60
         self.uncertain = not language and not self.confident
         if self.uncertain:
             return "", info.language
+        segments = list(segments)
+        self.low_quality = any(getattr(s, "avg_logprob", 0) < -.55 for s in segments)
         text = " ".join(s.text for s in segments)
         return " ".join(text.split()), info.language
 
@@ -132,7 +135,7 @@ class Whisper:
             from faster_whisper.vad import get_speech_timestamps
             spans = get_speech_timestamps(samples)
             if not spans:
-                self.uncertain = self.confident = False
+                self.low_quality = self.uncertain = self.confident = False
                 return "", ""
             samples = np.concatenate([samples[part["start"]:part["end"]] for part in spans])
         while self.model is not None:

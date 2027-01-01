@@ -187,3 +187,79 @@ class BurstTests(unittest.TestCase):
         self.assertEqual(c.take()[2], "own")
         self.assertEqual(c.take()[2], "one")
         self.assertEqual(c.take()[2], "two")
+
+
+class CalloutTests(unittest.TestCase):
+    def test_multilingual_counts(self):
+        from callouts import callout
+        for code, line in [('en','Two enemies at B!'),('ru','Двое на Б.'),('fr','Deux en B.'),
+                           ('ko','B에 두 명'),('ja','Ｂに二人いる。')]:
+            self.assertEqual(callout(line,code,'zh'), 'B点两人')
+
+    def test_number_place_round_trip(self):
+        from callouts import callout
+        for code in ('ja','ru','fr','ko','en'):
+            for site in ('A点','B点','中路','长道','短道'):
+                for count in '一两三四五':
+                    text = site + count + '人'
+                    self.assertEqual(callout(callout(text, 'zh', code),code,'zh'), text)
+
+    def test_preserve_context_and_negation(self):
+        from callouts import callout
+        self.assertIsNone(callout('Should we rotate to B?', 'en','zh'))
+        self.assertIsNone(callout('Two enemies at B?', 'en','zh'))
+        self.assertIsNone(callout('I thought he was defusing', 'en','zh'))
+        self.assertEqual(callout("Don't rotate to B!",'en','zh'),'别转B点')
+
+    def test_compound(self):
+        from offline import LocalTranslator
+        t = LocalTranslator(None)
+        self.assertEqual(t.translate('Two mid. One short.', 'en','zh'), '中路两人，短道一人')
+        self.assertEqual(t.translate('我来拆包', 'zh','ja'), '私が解除する')
+
+
+class QuestionTests(unittest.TestCase):
+    def test_origin_question(self):
+        from offline import LocalTranslator
+        tr = LocalTranslator(None)
+        for text in ("あなたはどこから来ましたか？", "あなたはどこから来 ましたか", "どこから来ましたか。", "どこから来たの？"):
+            self.assertEqual(tr.translate(text, "ja", "zh"), "你从哪里来？")
+        self.assertEqual(tr.translate("你从哪里来", "zh", "ja"), "どこから来ましたか？")
+
+    def test_other_meanings(self):
+        from callouts import callout
+        for text, expected in (("どこで手に入れたの？","你从哪里弄到的？"),
+                               ("どこに行きますか？","你要去哪里？"),
+                               ("どこに住んでいますか？","你住在哪里？"),
+                               ("出身はどこですか？","你是哪里人？")):
+            self.assertEqual(callout(text,"ja","zh"),expected)
+        self.assertIsNone(callout("彼はどこから来ましたか？","ja","zh"))
+        self.assertIsNone(callout("Two mid?", "en","zh"))
+
+
+class DirectModelTests(unittest.TestCase):
+    def test_no_english_pivot(self):
+        from offline import LocalTranslator
+        tr = LocalTranslator(None)
+        with patch.object(tr, "direct_translate", return_value="result") as translate, patch.object(tr,"load") as load:
+            for code in ("ru", "fr", "ja", "ko"):
+                for source, target in ((code, "zh"), ("zh", code)):
+                    self.assertEqual(tr.translate("123 sample", source, target), "result")
+                    translate.assert_called_with("123 sample",source,target)
+            self.assertEqual(translate.call_count, 8)
+            load.assert_not_called()
+
+    def test_direct_model_tags(self):
+        from offline import LocalTranslator
+        from unittest.mock import Mock
+        from types import SimpleNamespace
+        tr = LocalTranslator(None)
+        sp, model = Mock(), Mock()
+        tr.multilingual = sp, model
+        sp.encode.return_value = ["東京"]
+        sp.decode.return_value = "东京"
+        model.translate_batch.return_value = [SimpleNamespace(hypotheses=[["__zh__", "东京"]])]
+        self.assertEqual(tr.translate("東京", "ja","zh"), "东京")
+        self.assertEqual(model.translate_batch.call_args.args[0], [["__ja__", "東京", "</s>"]])
+        self.assertEqual(model.translate_batch.call_args.kwargs["target_prefix"], [["__zh__"]])
+        sp.decode.assert_called_once_with(["东京"])

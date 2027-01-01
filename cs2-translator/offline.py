@@ -8,6 +8,7 @@ import tempfile
 import urllib.request
 import zipfile
 from collections import OrderedDict
+from callouts import callout
 
 CACHE = Path(os.getenv("LOCALAPPDATA", Path.home() / ".cache")) / "CS2Translator" / "models"
 
@@ -16,15 +17,16 @@ def model_files():
     for name in ("base", "small"):
         for file in ("config.json", "tokenizer.json", "vocabulary.txt", "model.bin"):
             yield f"{name}/{file}"
-    for code in ("zh", "ru", "fr", "ja", "ko"):
-        for pair in (f"en_{code}", f"{code}_en"):
-            legacy = code in ("ja", "ko")
-            folder = pair + ("_1_1" if legacy else "_1_9")
-            yield folder + "/sentencepiece.model"
-            yield folder + "/model/model.bin"
-            if not legacy:
-                yield folder + "/model/config.json"
-            yield folder + "/model/shared_vocabulary." + ("txt" if legacy else "json")
+    for pair in ("zh_en", "en_zh"):
+        for file in ("sentencepiece.model", "model/model.bin", "model/config.json", "model/shared_vocabulary.json"):
+            yield f"{pair}_1_9/{file}"
+    for name in DIRECT_FILES:
+        yield f"m2m100-418m/{name}"
+
+
+DIRECT_FILES = ("config.json", "shared_vocabulary.json", "sentencepiece.bpe.model", "model.bin")
+DIRECT_URL = ("https://huggingface.co/jncraton/m2m100_418M-ct2-int8/resolve/"
+              "7c1b2620a4e58dacecbd8bf89cfd6da7eb9eb7b0/")
 
 
 def install_bundled(emit):
@@ -120,6 +122,28 @@ class LocalTranslator:
     def __init__(self, emit):
         self.emit = emit
         self.models = OrderedDict()
+        self.multilingual = None
+
+    def direct_translate(self, text, source, target):
+        if self.multilingual is None:
+            import ctranslate2
+            import sentencepiece
+            folder = CACHE / "m2m100-418m"
+            for name in DIRECT_FILES:
+                fetch(DIRECT_URL + name, folder / name, self.emit)
+            sp = sentencepiece.SentencePieceProcessor(
+                model_proto=(folder / "sentencepiece.bpe.model").read_bytes())
+            model = ctranslate2.Translator(str(folder), device="cpu", compute_type="int8", intra_threads=3)
+            self.multilingual = sp, model
+        sp, model = self.multilingual
+        tokens = [f"__{source}__", *sp.encode(text, out_type=str), "</s>"]
+        prefix = f"__{target}__"
+        result = model.translate_batch([tokens], target_prefix=[[prefix]], beam_size=2,
+                                       max_decoding_length=100, no_repeat_ngram_size=4)
+        pieces = result[0].hypotheses[0]
+        if pieces and pieces[0] == prefix:
+            pieces = pieces[1:]
+        return sp.decode(pieces).strip()
 
     def load(self, source, target):
         import ctranslate2
@@ -128,7 +152,9 @@ class LocalTranslator:
         if pair in self.models:
             self.models.move_to_end(pair)
             return self.models[pair]
-        version = "1_1" if {source, target} & {"ja", "ko"} else "1_9"
+        if {source, target} != {"zh", "en"}:
+            raise ValueError("Only Chinese-English pairs use the bilingual engine")
+        version = "1_9"
         dest = CACHE / (pair + "_" + version)
         if not dest.exists():
             archive = CACHE / (pair + ".zip")
@@ -155,6 +181,15 @@ class LocalTranslator:
     def translate(self, text, source, target):
         if source == target:
             return text
+        direct = callout(text, source, target)
+        if direct:
+            return direct
+        parts = re.split(r"(?<=[。！？!])\s*|(?<=\.)\s+|[,，]\s*", text.strip())
+        parts = [part for part in parts if part]
+        if 1 < len(parts) <= 8:
+            translated = [callout(part, source, target) for part in parts]
+            if all(translated):
+                return ("，" if target == "zh" else ". ").join(translated)
         if target == "zh":
             direct = greeting(text, source)
             if direct:
@@ -162,9 +197,8 @@ class LocalTranslator:
             parts = re.split(r"(?<=[。！？!])\s*|(?<=\.)\s+", text.strip(), maxsplit=1)
             if len(parts) == 2 and parts[1] and greeting(parts[0], source):
                 return greeting(parts[0], source) + "。" + self.translate(parts[1], source, target)
-        if "en" not in (source, target):
-            text = self.translate(text, source, "en")
-            source = "en"
+        if {source, target} != {"zh", "en"}:
+            return self.direct_translate(text, source, target)
         sp, model = self.load(source, target)
         result = model.translate_batch([sp.encode(text, out_type=str)], beam_size=2, max_decoding_length=100)
         return "".join(result[0].hypotheses[0]).replace("▁", " ").strip()

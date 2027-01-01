@@ -4,14 +4,14 @@ Windows x64 已在本地测试启动。macOS 和 Linux 仅有适配源码及原�
 
 ## Windows 快速开始
 
-推荐 [离线完整版 CS2Translator-Offline.exe](https://github.com/MrSegmentFault/csgo2-/releases/download/v0.2.0/CS2Translator-Offline.exe)（约 2.03 GB）。已内置 Systran faster-whisper base、small 和 Argos 中英俄日韩法十个方向的翻译模型，第一次解压后复用缓存。请为运行时和模型额外预留 3 GB。无需同时安装两个版本。
+推荐 [离线完整版 CS2Translator-Offline.exe](https://github.com/MrSegmentFault/csgo2-/releases/download/v0.3.0/CS2Translator-Offline.exe)（约 1.44 GB）。已内置 Systran faster-whisper base、small 、Argos 中英双向翻译模型及 [M2M100 418M INT8](https://huggingface.co/jncraton/m2m100_418M-ct2-int8)，第一次解压后复用缓存。请为运行时和模型额外预留 3 GB。无需同时安装两个版本。
 
-也可下载 [CS2Translator-Setup.exe](https://github.com/MrSegmentFault/csgo2-/releases/download/v0.2.0/CS2Translator-Setup.exe)，双击后只显示一个状态窗。首次解压可能需要十几秒。已包含 Python 和依赖，自动从 Hugging Face 和 Argos 下载约 290 MB 的识别和中英翻译模型，缓存在 %LOCALAPPDATA%\CS2Translator\models。其他语言按需下载。若网络中断请联网重启。软件未签名。
+也可下载 [CS2Translator-Setup.exe](https://github.com/MrSegmentFault/csgo2-/releases/download/v0.3.0/CS2Translator-Setup.exe)，双击后只显示一个状态窗。首次解压可能需要十几秒。已包含 Python 和依赖，自动从 Hugging Face 和 Argos 下载约 290 MB 的识别和中英翻译模型，缓存在 %LOCALAPPDATA%\CS2Translator\models。其他语种首次使用时按需下载约 496 MB 的多语模型。若网络中断请联网重启。软件未签名。
 
-- 单行半透明字幕可拖动，滚轮调透明度，点 × 退出，无需配置密钥。自动选择系统默认播放设备、优先使用默认实体麦克风。系统回环会听到同一设备上的其他应用。语音和翻译在本机处理，关闭小窗即可停止。
-- 队友语音自动转中文。在 CS2 前台、聊天框关闭时按住 F8 说话，松开后跟随最近识别到的受支持外语回复，默认英语。支持中英俄日韩法，非英语之间经英语中转。短句、游戏音效和专有名词可能影响准确度。
+- 右键单行字幕显示或隐藏识别原文，拖动可移位，滚轮调透明度，点 × 退出，无需配置密钥。自动选择系统默认播放设备、优先使用默认实体麦克风。系统回环会听到同一设备上的其他应用。语音和翻译在本机处理，关闭小窗即可停止。
+- 队友语音自动转中文。在 CS2 前台、聊天框关闭时按住 F8 说话，松开后跟随最近识别到的受支持外语回复，默认英语。支持中英俄日韩法，中文与日语、韩语、俄语、法语直接互译，中英使用双语模型。短句、游戏音效和专有名词可能影响准确度。
 - 按住 F8 说外语时仅显示简体中文，只有说中文时才暂存外语回复，队友字幕不会被粘贴。看到译文就绪后，自己按 U 打开队伍聊天或 Y 打开全体聊天，点击左下方输入框，助手粘贴一次并覆盖剪贴板。程序通过默认按键和游戏左下区域的点击推断输入框，无法直接判断输入焦点。切出、45 秒超时或重新录音会清除暂存。请核对后按回车发送或 Esc 取消。切出游戏会取消填入。建议无边框窗口。未实测真实对局及反作弊兼容性。
-- 默认走文字回复，不需要虚拟声卡。需要 OCR 或译音时，以 --settings 参数启动高级模式。以下手动配置说明适用于高级模式及其他平台。CPU 模式下如果已缓存 base 和 small，2.4 秒以内的队友报点优先用 base，语种不确定时交给 small 复核。其他情况优先使用本机已缓存的 small，否则使用 base，按显存选择 CUDA 或 CPU，失败时尝试备用模型。
+- 默认走文字回复，不需要虚拟声卡。需要 OCR 或译音时，以 --settings 参数启动高级模式。以下手动配置说明适用于高级模式及其他平台。CPU 模式下如果已缓存 base 和 small，2.4 秒以内的队友报点优先用 base，语种不确定、普通短句识别质量偏低或韩语未匹配战术用语时交给 small 复核。其他情况优先使用本机已缓存的 small，否则使用 base，按显存选择 CUDA 或 CPU，失败时尝试备用模型。
 
 快速模式仅在内存中缓存待处理语音。队友语音最多排队两段，F8 保留最新一段，优先处理 F8。识别结束释放音频及编码缓存。自动回复默认用英语，按下 F8 时确定目标语种，跟随最近可靠识别的外语。
 
