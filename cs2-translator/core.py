@@ -116,6 +116,7 @@ class Segmenter:
     """Chunk VAD based on RMS; Whisper VAD additionally filters each utterance."""
     def __init__(self, threshold=0.012, max_seconds=6, silence_seconds=.65, rate=RATE):
         self.threshold, self.max_samples = threshold, int(max_seconds * rate)
+        self.early_pause = int(rate * 2.4) if max_seconds <= 4 else None
         self.silence_samples = int(silence_seconds * rate)
         self.min_samples = int(.3 * rate)
         self.parts = []
@@ -130,7 +131,8 @@ class Segmenter:
         self.parts.append(data.copy())
         self.length += len(data)
         self.quiet = 0 if loud else self.quiet + len(data)
-        if self.length >= self.max_samples or self.quiet >= self.silence_samples:
+        if (self.length >= self.max_samples or self.quiet >= self.silence_samples
+                or (self.early_pause and self.length >= self.early_pause and self.quiet)):
             return self.flush()
         return None
 
@@ -212,7 +214,7 @@ class Session:
     def __init__(self, cfg, emit):
         self.cfg, self.emit = cfg, emit
         self.stop_event = threading.Event()
-        self.clips = AudioCache(1 if cfg.get("local") else 5)
+        self.clips = AudioCache(2 if cfg.get("local") else 5)
         self.chat = queue.Queue(maxsize=4)
         self.ready = threading.Event()
         self.loopback_ready = threading.Event()
@@ -263,7 +265,7 @@ class Session:
 
     def loopback(self):
         import numpy as np
-        segmenter = Segmenter(float(self.cfg["threshold"]))
+        segmenter = Segmenter(float(self.cfg["threshold"]), max_seconds=3.8, silence_seconds=.30)
         for data, rate in capture(self.cfg["speaker"], self.stop_event):
             self.loopback_ready.set()
             frame = np.asarray(data, dtype=np.float32)
@@ -324,8 +326,15 @@ class Session:
         if not (self.cfg["listen"] or self.record):
             return
         model = Whisper(self.cfg, self.emit)
-        local = None
+        local = fast = None
         if self.cfg.get("local"):
+            from offline import CACHE
+            if (self.cfg["listen"] and model.device == "cpu" and model.model_name == "small"
+                    and (CACHE / "base" / "model.bin").is_file()):
+                try:
+                    fast = Whisper(dict(self.cfg, device="cpu", whisper_model="base", cached_only=True), self.emit)
+                except (RuntimeError, OSError, ValueError):
+                    fast = None
             from offline import LocalTranslator
             local = LocalTranslator(self.emit)
             for pair in (("zh", "en"), ("en", "zh")):
@@ -342,18 +351,29 @@ class Session:
                     if is_out and turn != self.turn:
                         continue
                     source = None if is_out else self.cfg["source_lang"] or None
-                    text, lang = model.recognize(raw, source)
+                    engine = model
+                    if fast is not None and not is_out and len(raw) <= int(2.4 * RATE):
+                        engine = fast
+                        try:
+                            text, lang = fast.recognize(raw, source)
+                            if fast.uncertain or lang not in LANGS and text:
+                                engine = model
+                        except (RuntimeError, OSError, ValueError):
+                            fast = None
+                            engine = model
+                    if engine is model:
+                        text, lang = model.recognize(raw, source)
                 finally:
                     del raw
                 if not text and is_out and turn == self.turn:
                     self.emit("status", "没有听清 · 请按 F8 再说一次")
-                elif not text and not is_out and model.uncertain:
+                elif not text and not is_out and engine.uncertain:
                     self.emit("status", "队友语种不确定 · 等待下一句")
                 if not text or self.stop_event.is_set():
                     continue
                 text = simplified(text, lang)
                 if not is_out:
-                    self.remember_language(lang, not local or model.confident)
+                    self.remember_language(lang, not local or engine.confident)
                 target = self.reply_target(lang, reply_at_press) if is_out else "zh"
                 if local:
                     if lang not in LANGS:

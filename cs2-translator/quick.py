@@ -35,6 +35,7 @@ class Quick:
         self.window = None
         self.pending = None
         self.preview_until = 0.0
+        self.waiting_subtitle = None
         self.gate = ChatGate()
         root.title("CS2  ·  实时翻译")
         root.withdraw()
@@ -62,6 +63,9 @@ class Quick:
         self.strip.pack(side="left", fill="both", expand=True)
         self.caption = self.strip.create_text(0, 21, anchor="w", fill="white",
                             font=("Microsoft YaHei UI", -18, "bold"), text="")
+        self.progress = None
+        self.track = self.strip.create_rectangle(0, 38, 0, 42, fill="#385064", outline="", state="hidden")
+        self.fill = self.strip.create_rectangle(0, 38, 0, 42, fill="#70f4d8", outline="", state="hidden")
         self.strip.bind("<Configure>", self.render)
         self.line.trace_add("write", self.render)
         self.status.trace_add("write", self.render)
@@ -114,6 +118,20 @@ class Quick:
         important = status.startswith(("正在", "加载", "下载", "F8 ", "没有听清", "暂不支持",
                                        "仅收听", "队友语种", "无法", "已取消", "麦克风", "系统音频", "语音识别"))
         text = status if important or "失败" in status or "不可用" in status else self.line.get()
+        if self.progress:
+            label, done, total = self.progress
+            text = f"{label}   {done / 1048576:.1f} MB"
+            if total:
+                text = f"{label}   {done * 100 // total}%   {done / 1048576:.1f} / {total / 1048576:.1f} MB"
+            width = self.strip.winfo_width()
+            self.strip.coords(self.track, 0, 38, width, 42)
+            if total:
+                self.strip.coords(self.fill, 0, 38, width * min(done / total, 1), 42)
+            else:
+                x = int(time.monotonic() * 240) % (width + 90)
+                self.strip.coords(self.fill, max(0, x-90), 38, min(width, x), 42)
+        for bar in (self.track, self.fill):
+            self.strip.itemconfigure(bar, state="normal" if self.progress else "hidden")
         self.strip.itemconfigure(self.caption, text=clean_text(text))
         self.strip.coords(self.caption, 0, 21)
         limit = self.strip.bbox(self.caption)[2] - self.strip.winfo_width()
@@ -126,6 +144,12 @@ class Quick:
 
     def detect(self):
         try:
+            from offline import install_bundled
+            install_bundled(self.emit)
+        except Exception as exc:
+            self.emit("error", f"内置模型解压失败 · {exc}")
+            return
+        try:
             self.emit("devices", defaults())
         except Exception as exc:
             self.emit("error", f"音频设备不可用 · {exc}")
@@ -133,12 +157,24 @@ class Quick:
     def emit(self, kind, data):
         self.events.put((kind, data))
 
+    def show_team(self, data):
+        self.line.set(data[2][:150])
+        self.status.set("我的译文已暂存 · 点聊天框粘贴" if self.pending else "队友 " + NAMES.get(data[0], data[0]) + " → 简体中文")
+
     def poll(self):
-        for _ in range(50):
+        redraw = False
+        if getattr(self, "waiting_subtitle", None) and time.monotonic() >= self.preview_until:
+            self.show_team(self.waiting_subtitle)
+            self.waiting_subtitle = None
+        for _ in range(500):
             try:
                 kind, data = self.events.get_nowait()
             except queue.Empty:
                 break
+            if kind == "progress":
+                self.progress = data
+                redraw = True
+                continue
             if kind == "error" and str(data).startswith(("系统音频:", "麦克风/F8:")):
                 self.audio_error = str(data)[:100]
             if kind == "devices":
@@ -146,6 +182,7 @@ class Quick:
                 self.session.start()
             elif kind == "reset_draft":
                 self.preview_until = 0.0
+                self.waiting_subtitle = None
                 self.window = game_window()
                 self.pending = None
                 self.gate = ChatGate()
@@ -153,14 +190,14 @@ class Quick:
                 turn, lang, raw, translated = data
                 if turn == self.session.turn:
                     self.pending = self.window = None
-                    self.preview_until = time.monotonic() + 8
+                    self.preview_until = time.monotonic() + 1.5
                     self.status.set("我说的" + NAMES[lang] + " → 简体中文")
                     self.line.set(translated[:150])
             elif kind == "draft":
                 turn, target, raw, text = data
                 if self.session.turn == turn:
                     text = clean_text(text)
-                    self.preview_until = time.monotonic() + 8
+                    self.preview_until = time.monotonic() + 1.5
                     self.draft_language = NAMES[target]
                     self.line.set(text[:120])
                     if self.window and self.window == game_window() and text:
@@ -170,9 +207,9 @@ class Quick:
                         self.status.set("仅预览 · 请在 CS2 前台按 F8")
             elif kind == "incoming":
                 if time.monotonic() < getattr(self, "preview_until", 0):
+                    self.waiting_subtitle = data
                     continue
-                self.line.set(data[2][:150])
-                self.status.set("我的译文已暂存 · 点聊天框粘贴" if self.pending else "队友 " + NAMES.get(data[0], data[0]) + " → 简体中文")
+                self.show_team(data)
             elif kind == "status" and data.startswith("队友语种") and time.monotonic() < self.preview_until:
                 continue
             elif kind == "status" and data == "语音模型就绪":
@@ -180,6 +217,8 @@ class Quick:
             else:
                 self.status.set(str(data)[:100])
 
+        if redraw or (getattr(self, "progress", None) and not self.progress[2]):
+            self.render()
         if self.session and hasattr(self, "mode"):
             target = self.session.reply_target()
             value = "回复" + NAMES[target]

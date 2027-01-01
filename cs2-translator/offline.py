@@ -12,22 +12,73 @@ from collections import OrderedDict
 CACHE = Path(os.getenv("LOCALAPPDATA", Path.home() / ".cache")) / "CS2Translator" / "models"
 
 
+def model_files():
+    for name in ("base", "small"):
+        for file in ("config.json", "tokenizer.json", "vocabulary.txt", "model.bin"):
+            yield f"{name}/{file}"
+    for code in ("zh", "ru", "fr", "ja", "ko"):
+        for pair in (f"en_{code}", f"{code}_en"):
+            legacy = code in ("ja", "ko")
+            folder = pair + ("_1_1" if legacy else "_1_9")
+            yield folder + "/sentencepiece.model"
+            yield folder + "/model/model.bin"
+            if not legacy:
+                yield folder + "/model/config.json"
+            yield folder + "/model/shared_vocabulary." + ("txt" if legacy else "json")
+
+
+def install_bundled(emit):
+    exe = os.environ.get("CS2_BUNDLE_PATH")
+    if not exe or not zipfile.is_zipfile(exe):
+        return
+    with zipfile.ZipFile(exe) as archive:
+        if "models/base/model.bin" not in archive.namelist():
+            return
+        pending = []
+        for rel in model_files():
+            entry = archive.getinfo("models/" + rel)
+            dest = CACHE / rel
+            if not dest.is_file() or dest.stat().st_size != entry.file_size:
+                pending.append((entry, dest))
+        total = sum(entry.file_size for entry, _ in pending)
+        if not total:
+            return
+        done = 0
+        try:
+            for entry, dest in pending:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+                    part = Path(tmp) / "model"
+                    with archive.open(entry) as src, part.open("wb") as out:
+                        while chunk := src.read(4 * 1024 * 1024):
+                            out.write(chunk)
+                            done += len(chunk)
+                            emit("progress", ("解压内置模型", done, total))
+                    part.replace(dest)
+        finally:
+            emit("progress", None)
+
+
 def fetch(url, path, emit):
     if path.is_file():
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     request = urllib.request.Request(url, headers={"User-Agent": "CS2Translator/1.0"})
-    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-        part = Path(tmp) / "download"
-        with urllib.request.urlopen(request, timeout=45) as response, part.open("wb") as stream:
-            size = int(response.headers.get("Content-Length", 0))
-            while chunk := response.read(1024 * 1024):
-                stream.write(chunk)
-                if size:
-                    emit("status", f"下载 {path.name}  {stream.tell()*100//size}%")
-            if not stream.tell() or size and stream.tell() != size:
-                raise IOError("下载不完整，请检查网络")
-        part.replace(path)
+    label = "下载 " + (path.parent.name + "/" if path.name == "model.bin" else "") + path.name
+    emit("progress", (label, 0, 0))
+    try:
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            part = Path(tmp) / "download"
+            with urllib.request.urlopen(request, timeout=45) as response, part.open("wb") as stream:
+                size = int(response.headers.get("Content-Length", 0))
+                while chunk := response.read(256 * 1024):
+                    stream.write(chunk)
+                    emit("progress", (label, stream.tell(), size))
+                if not stream.tell() or size and stream.tell() != size:
+                    raise IOError("下载不完整，请检查网络")
+            part.replace(path)
+    finally:
+        emit("progress", None)
 
 
 def speech_path(name, emit):
@@ -52,7 +103,7 @@ GREETINGS = {
     "ru": {"доброе утро": "早上好", "добрый день": "你好", "добрый вечер": "晚上好",
            "привет": "你好", "здравствуйте": "你好", "спасибо": "谢谢", "до свидания": "再见"},
     "ko": {"안녕하세요": "你好", "좋은 아침입니다": "早上好", "감사합니다": "谢谢"},
-    "en": {"good morning": "早上好", "hello": "你好", "hi": "你好", "good evening": "晚上好",
+    "en": {"watch the middle": "注意中路", "watch mid": "注意中路", "good morning": "早上好", "hello": "你好", "hi": "你好", "good evening": "晚上好",
            "good afternoon": "下午好", "good night": "晚安", "thanks": "谢谢", "thank you": "谢谢你"},
 }
 

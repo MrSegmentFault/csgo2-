@@ -22,6 +22,7 @@ class Launcher {
    bool test=args.Length==1 && args[0]=="--test";
    var info=new ProcessStartInfo(Path.Combine(dir,"pythonw.exe"),"-E -s starter.py"+(test?" --test":(args.Length==1 && args[0]=="--settings"?" --settings":(args.Length==1 && args[0]=="--smoke"?" --smoke":""))));
    info.WorkingDirectory=dir;
+   info.EnvironmentVariables["CS2_BUNDLE_PATH"]=assembly.Location;
    info.UseShellExecute=false;
    var child=Process.Start(info);
    child.WaitForExit();

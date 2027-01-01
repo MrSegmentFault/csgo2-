@@ -102,3 +102,7 @@ class AutoTests(unittest.TestCase):
         self.ui.line.set.assert_called_once_with("你好")
         self.assertIsNone(self.ui.pending)
         self.ui.root.clipboard_clear.assert_not_called()
+        self.ui.preview_until = 0
+        self.ui.poll()
+        self.ui.line.set.assert_called_with("去A")
+        self.assertIsNone(self.ui.pending)

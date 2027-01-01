@@ -1,5 +1,6 @@
 """Adaptive multilingual faster-whisper inference for a single ASR worker."""
 import gc
+import os
 import subprocess
 
 RESERVE_MIB = 3072
@@ -36,6 +37,8 @@ def plan(device, model, free):
         yield "cpu", "small"
     if device == "cpu" and model != "auto":
         yield "cpu", model
+        if model == "small":
+            yield "cpu", "base"
     else:
         yield "cpu", "tiny" if model == "tiny" else "base"
     if model != "tiny":
@@ -69,6 +72,7 @@ class Whisper:
         from faster_whisper import WhisperModel
         self.factory = WhisperModel
         self.local = cfg.get("local", False)
+        self.cached_only = cfg.get("cached_only", False)
         if self.local:
             class LocalModel(ClipEncoder, WhisperModel):
                 pass
@@ -76,10 +80,18 @@ class Whisper:
         self.emit = emit
         self.model = None
         device = cfg.get("device", "auto")
+        if self.local and device == "auto" and os.name == "nt":
+            import ctypes
+            try:
+                ctypes.WinDLL("cublas64_12.dll")
+            except OSError:
+                device = "cpu"
         free = None if device == "cpu" else free_vram()
         if free is not None:
             emit("status", f"GPU 0 可用 {free} MiB，自动模式为游戏预留 {RESERVE_MIB} MiB")
         self.options = plan(device, cfg.get("whisper_model", "auto"), free)
+        if cfg.get("cached_only"):
+            self.options = iter([("cpu", "base")])
         self._load()
 
     def _load(self, reason=""):
@@ -91,8 +103,8 @@ class Whisper:
             try:
                 path = name
                 if self.local:
-                    from offline import speech_path
-                    path = speech_path(name, self.emit)
+                    from offline import CACHE, speech_path
+                    path = str(CACHE / name) if self.cached_only else speech_path(name, self.emit)
                 self.model = self.factory(path, device=device, cpu_threads=3 if self.local else 0,
                                           compute_type="float16" if device == "cuda" else "int8")
                 return

@@ -139,3 +139,51 @@ class AudioCacheTests(unittest.TestCase):
         self.assertIsNone(cache.mic)
         self.assertFalse(cache.team)
         self.assertEqual(cache.take(), (None, None, None))
+
+
+class ModelProgressTests(unittest.TestCase):
+    def test_download_progress_and_cache(self):
+        import io
+        import offline
+        events = []
+        body = b"x" * 300000
+        response = io.BytesIO(body)
+        response.headers = {"Content-Length": str(len(body))}
+        with tempfile.TemporaryDirectory() as tmp, patch("offline.urllib.request.urlopen", return_value=response) as net:
+            dest = Path(tmp) / "model.bin"
+            for _ in range(2):
+                offline.fetch("https://example.invalid/model", dest, lambda k, d: events.append(d))
+            self.assertEqual(net.call_count, 1)
+            self.assertEqual(events[-2][1:], (len(body), len(body)))
+            self.assertIsNone(events[-1])
+            self.assertEqual(dest.read_bytes(), body)
+
+    def test_interrupted_download(self):
+        import io
+        import offline
+        response = io.BytesIO(b"half")
+        response.headers = {"Content-Length": "20"}
+        events = []
+        with tempfile.TemporaryDirectory() as tmp, patch("offline.urllib.request.urlopen", return_value=response):
+            dest = Path(tmp) / "model.bin"
+            with self.assertRaises(IOError):
+                offline.fetch("https://example.invalid/model", dest, lambda k,d: events.append(d))
+            self.assertFalse(dest.exists())
+            self.assertIsNone(events[-1])
+
+
+class BurstTests(unittest.TestCase):
+    def test_fast_pause(self):
+        s = core.Segmenter(max_seconds=3.8, silence_seconds=.30, rate=100)
+        s.push(np.ones(80))
+        self.assertIsNone(s.push(np.zeros(20)))
+        self.assertEqual(len(s.push(np.zeros(10))), 110)
+
+    def test_two_back_to_back(self):
+        c = core.AudioCache(2)
+        c.put("one")
+        c.put("two")
+        c.put("own", 7, "ru")
+        self.assertEqual(c.take()[2], "own")
+        self.assertEqual(c.take()[2], "one")
+        self.assertEqual(c.take()[2], "two")

@@ -15,3 +15,21 @@ with zipfile.ZipFile('dist/runtime.zip','w',zipfile.ZIP_DEFLATED,compresslevel=2
     for p in ['app.py','quick.py','offline.py','core.py','hardware.py','desktop.py','starter.py','requirements.txt']: z.write(p)
 subprocess.run([r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe','/nologo','/target:winexe','/platform:x64','/r:System.IO.Compression.FileSystem.dll','/r:System.IO.Compression.dll','/resource:dist/runtime.zip,runtime','/out:dist/CS2Translator-Setup.exe','Launcher.cs'],check=True)
 
+
+if "--offline" in sys.argv:
+    from offline import CACHE, model_files
+    import shutil
+    output = dist / "CS2Translator-Offline.exe"
+    tmp = output.with_suffix(".tmp")
+    shutil.copyfile(dist / "CS2Translator-Setup.exe", tmp)
+    with tmp.open("r+b") as stream:
+        stream.seek(0, 2)
+        with zipfile.ZipFile(stream, "w", zipfile.ZIP_STORED) as z:
+            for rel in model_files():
+                z.write(CACHE / rel, "models/" + rel)
+    with zipfile.ZipFile(tmp) as z:
+        if z.testzip() is not None:
+            raise RuntimeError("Model bundle verification failed")
+    tmp.replace(output)
+    print(output, output.stat().st_size)
+
